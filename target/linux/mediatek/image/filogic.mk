@@ -147,6 +147,13 @@ define Build/tenda-mkdualimageheader
 	mv "$@.new" "$@"
 endef
 
+define Device/fit-with-rootfs-node
+  # The FIT includes the size and hash of the finished per-device SquashFS.
+  KERNEL_DEPENDS = $$(KDIR)/root.squashfs$$(if $$(TARGET_PER_DEVICE_ROOTFS),+pkg=$$(ROOTFS_ID/$$(DEVICE_NAME)))
+  KERNEL = kernel-bin | lzma | \
+	fit-with-netgear-top-level-rootfs-node lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
+endef
+
 define Device/abt_asr3000
   DEVICE_VENDOR := ABT
   DEVICE_MODEL := ASR3000
@@ -2903,6 +2910,7 @@ endef
 TARGET_DEVICES += livinet_li320
 
 define Device/ltc_vl7m19k
+  $(call Device/fit-with-rootfs-node)
   DEVICE_VENDOR := LTC
   DEVICE_MODEL := Velo7 Max
   DEVICE_ALT0_VENDOR := Tozed Kangwei
@@ -2911,8 +2919,6 @@ define Device/ltc_vl7m19k
   DEVICE_DTS_DIR := ../dts
   DEVICE_PACKAGES := kmod-mt7996-firmware kmod-phy-realtek kmod-usb3 \
 	mt7988-wo-firmware rtl826x-firmware automount
-  KERNEL = kernel-bin | lzma | \
-	fit-with-netgear-top-level-rootfs-node lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
   IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
   SUPPORTED_DEVICES += mediatek,mt7988a-dsa-10g-spim-snand
 endef
@@ -3340,6 +3346,7 @@ endef
 TARGET_DEVICES += netcraze_nc-4410
 
 define Device/netgear_eax17
+  $(call Device/fit-with-rootfs-node)
   DEVICE_VENDOR := NETGEAR
   DEVICE_MODEL := EAX17
   DEVICE_ALT0_VENDOR := NETGEAR
@@ -3369,8 +3376,6 @@ define Device/netgear_eax17
   NETGEAR_ENC_HW_ID_LIST := 1010000013120000_NETGEAR
   NETGEAR_ENC_MODEL_LIST := EAX17;EAX11v3;EAX15v3;EAX14v3;EAX12v2;EAX16;EAX19
   DEVICE_PACKAGES := kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware
-  KERNEL = kernel-bin | lzma | \
-	fit-with-netgear-top-level-rootfs-node lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
   KERNEL_IN_UBI := 1
   IMAGE_SIZE := 81920k
   IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
@@ -3773,27 +3778,19 @@ endef
 TARGET_DEVICES += routerich_be7200
 
 define Device/ruijie_rg-eg310mg-p
+  $(call Device/fit-with-rootfs-node)
   DEVICE_VENDOR := Ruijie
   DEVICE_MODEL := RG-EG310MG-P
   DEVICE_DTS := mt7988a-ruijie-rg-eg310mg-p
   DEVICE_DTS_DIR := ../dts
   DEVICE_PACKAGES := -wpad-openssl kmod-dsa-rtl837x kmod-hwmon-lm75 kmod-hwmon-pwmfan \
 	luci-app-poe-controller luci-i18n-poe-controller-zh-cn
-  DEVICE_COMPAT_VERSION := 2.0
-  DEVICE_COMPAT_MESSAGE := The 230 MiB UBI layout requires the matching bootloader and a fresh installation
   KERNEL_LOADADDR := 0x48080000
   BLOCKSIZE := 128k
   PAGESIZE := 2048
-  IMAGE_SIZE := 235520k
-  NAND_SIZE := 256m
   KERNEL_IN_UBI := 1
-  KERNEL = kernel-bin | lzma | \
-	fit-with-netgear-top-level-rootfs-node lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
-  KERNEL_INITRAMFS := kernel-bin | lzma | \
-	fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd
-  IMAGES := factory.bin factory.ubi sysupgrade.bin
-  IMAGE/factory.bin := sysupgrade-tar | check-size
-  IMAGE/factory.ubi := append-ubi | check-size
+  IMAGES := factory.ubi sysupgrade.bin
+  IMAGE/factory.ubi := append-ubi
   IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
 endef
 TARGET_DEVICES += ruijie_rg-eg310mg-p
@@ -4911,39 +4908,19 @@ define Device/supergateway_s20p
 endef
 TARGET_DEVICES += supergateway_s20p
 
-define Device/tplink_wma301-common
+define Device/tplink_wma301-v2
+  $(call Device/fit-with-rootfs-node)
   DEVICE_VENDOR := TP-Link
   DEVICE_MODEL := WMA301
+  DEVICE_VARIANT := v2
+  DEVICE_DTS := mt7981b-tplink-wma301-v2
   DEVICE_DTS_DIR := ../dts
   DEVICE_PACKAGES := kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware
-  UBINIZE_OPTS := -E 5
   BLOCKSIZE := 128k
   PAGESIZE := 2048
   KERNEL_IN_UBI := 1
-  UBOOTENV_IN_UBI := 1
-  IMAGES := sysupgrade.itb
-  KERNEL_INITRAMFS_SUFFIX := -recovery.itb
-  KERNEL := kernel-bin | libdeflate-gzip
-  KERNEL_INITRAMFS := kernel-bin | lzma | \
-	fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd | pad-to 64k
-  IMAGE/sysupgrade.itb := append-kernel | \
-	fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-static-with-rootfs | append-metadata
-  ARTIFACTS := preloader.bin bl31-uboot.fip
-  ARTIFACT/preloader.bin := mt7981-bl2 wma301-v2-ddr3
+  IMAGES := factory.ubi sysupgrade.bin
+  IMAGE/factory.ubi := append-ubi
+  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
 endef
-
-define Device/tplink_wma301-v2-ubootmod
-  DEVICE_VARIANT := v2
-  DEVICE_DTS := mt7981b-tplink-wma301-v2-ubootmod
-  ARTIFACT/bl31-uboot.fip := mt7981-bl31-uboot tplink_wma301-v2
-  $(call Device/tplink_wma301-common)
-endef
-TARGET_DEVICES += tplink_wma301-v2-ubootmod
-
-define Device/tplink_wma301-v2-256m-ubootmod
-  DEVICE_VARIANT := v2 (256M / OpenWrt U-Boot layout)
-  DEVICE_DTS := mt7981b-tplink-wma301-v2-256m-ubootmod
-  ARTIFACT/bl31-uboot.fip := mt7981-bl31-uboot tplink_wma301-v2-256m
-  $(call Device/tplink_wma301-common)
-endef
-TARGET_DEVICES += tplink_wma301-v2-256m-ubootmod
+TARGET_DEVICES += tplink_wma301-v2
