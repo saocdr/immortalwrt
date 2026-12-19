@@ -34,6 +34,7 @@
 #include <net/mld.h>
 
 #include "nss_drv.h"
+#include <linux/soc/qcom/ipq-wifi.h>
 #include <linux/soc/qcom/nss_wifi.h>
 
 /* Small on purpose. Nothing drains these, and the receive ring the firmware
@@ -230,6 +231,27 @@ void nss_wifili_bind(struct nss_core *core)
 	nss_wifili_core = core;
 }
 
+/* Match the BAR supplied by ath11k without changing the ring ABI. */
+static int nss_wifili_instance(const struct nss_wifi_soc *desc)
+{
+	struct pci_dev *pdev = NULL;
+	int slot;
+
+	if (!desc->external)
+		return 0;
+
+	while ((pdev = pci_get_device(0x17cb, 0x1104, pdev))) {
+		if (pci_resource_start(pdev, 0) != desc->dev_base)
+			continue;
+
+		slot = ipq_wifi_pci_index(pdev->dev.of_node, "pci17cb,1104");
+		pci_dev_put(pdev);
+		return slot < 0 ? slot : slot + 1;
+	}
+
+	return -ENODEV;
+}
+
 /* Keep what the WLAN driver says; starting the firmware is a separate act,
  * because a running core takes the hardware with it. Returns the instance.
  */
@@ -248,10 +270,12 @@ int nss_wifi_soc_register_v2(const struct nss_wifi_soc *desc)
 	    desc->num_pdevs > NSS_WIFILI_MAX_PDEV_NUM_MSG)
 		return -EINVAL;
 
-	for (i = desc->external; i < ARRAY_SIZE(nss_wifili_socs); i++)
-		if (!nss_wifili_socs[i].used)
-			break;
-	if (i == ARRAY_SIZE(nss_wifili_socs) || (!desc->external && i))
+	i = nss_wifili_instance(desc);
+	if (i < 0)
+		return i;
+	if (i >= ARRAY_SIZE(nss_wifili_socs))
+		return -ENOSPC;
+	if (nss_wifili_socs[i].used)
 		return -EBUSY;
 
 	soc = &nss_wifili_socs[i];
@@ -970,6 +994,9 @@ static int __nss_wifili_vdev_msg(struct nss_core *core, int if_num, u32 type,
 	struct nss_wifi_vdev_msg *v;
 	int ret;
 
+	if (len > sizeof(v->msg))
+		return -EMSGSIZE;
+
 	v = kzalloc(sizeof(*v), GFP_KERNEL);
 	if (!v)
 		return -ENOMEM;
@@ -1523,6 +1550,9 @@ static int nss_wifili_soc_msg(struct nss_core *core,
 {
 	struct nss_wifili_msg *m;
 	int ret;
+
+	if (len > sizeof(m->msg))
+		return -EMSGSIZE;
 
 	m = kzalloc(sizeof(*m), GFP_KERNEL);
 	if (!m)
@@ -3234,6 +3264,14 @@ void nss_wifili_halted(struct nss_core *core)
 	nss_wifili_forget(core);
 }
 
+/* Stop clears core->up before resetting the instances and halting the
+ * core. Do not hand over new rings in that window.
+ */
+static bool nss_wifili_can_start(struct nss_core *core)
+{
+	return READ_ONCE(core->up) && READ_ONCE(core->online);
+}
+
 /* Called under the WiFiLi mutex; the core mutex follows it everywhere. */
 static int nss_wifili_start_locked(struct nss_core *core, struct seq_file *s)
 {
@@ -3241,7 +3279,7 @@ static int nss_wifili_start_locked(struct nss_core *core, struct seq_file *s)
 	int i, ret, error = 0;
 
 	guard(mutex)(&core->lock);
-	if (!core->online)
+	if (!nss_wifili_can_start(core))
 		return -ENODEV;
 
 	/* A bus can arrive after the other one is already forwarding. Only
@@ -3252,12 +3290,14 @@ static int nss_wifili_start_locked(struct nss_core *core, struct seq_file *s)
 		soc = &nss_wifili_socs[i];
 		if (!nss_wifili_described(soc) || soc->started)
 			continue;
+		if (!nss_wifili_can_start(core))
+			return error ?: -ENODEV;
 		ret = nss_wifili_soc_start(core, soc, s);
 		/* Only retry transient local resource failures after teardown.
 		 * A lost command has already stopped the core.
 		 */
 		if ((ret == -ENOMEM || ret == -EBUSY || ret == -EAGAIN) &&
-		    READ_ONCE(core->online))
+		    nss_wifili_can_start(core))
 			ret = nss_wifili_soc_start(core, soc, s);
 		soc->last_error = ret;
 		if (ret && !error)
